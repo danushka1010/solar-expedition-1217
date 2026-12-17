@@ -397,6 +397,14 @@ function sculpt(THREE,seed,detail){
   }
   g.computeVertexNormals();return g;
 }
+// Survey crews keep boulders out of the marked approach and practice sectors.
+const approachClear={
+ earth:[[0,0,57],[210,-370,48],[-82,218,55]],
+ moon:[[-190,333,48],[-113,235,48]],
+ mars:[[-190,334,55],[-85,220,55],[210,-368,55]],
+ mercury:[[-190,333,52],[-314,515,56]],
+ venus:[[-190,334,51],[145,-246,53]]
+};
 function scatter(THREE,id,g,colors){
   const seed=ids[id]*9301, dummy=new THREE.Object3D(), tintC=new THREE.Color();
   const material=new THREE.MeshStandardMaterial({color:0xffffff,roughness:.96,flatShading:true});
@@ -410,6 +418,7 @@ function scatter(THREE,id,g,colors){
       const r=51+Math.pow(hash(i,shape,seed+5),2.3)*3100;
       const a=hash(i,shape,seed+87)*TAU;
       const x=Math.sin(a)*r,z=Math.cos(a)*r;
+      if(approachClear[id]?.some(([a,b,c])=>(x-a)**2+(z-b)**2<c*c))continue;
       if(r<92&&((x<-24&&z>23)||(x>34&&z<0)))continue;
       if(r<420&&Math.abs(x)<13&&z>0)continue;
       const y=groundHeight(id,x,z);
@@ -825,13 +834,14 @@ globalThis.makeLandingZone=makeLandingZone;
     if(s.phase==="descent")s.progress=clamp(1-s.y/p.orbit,0,1);
     const height=terrain(s.body,s.x,s.z);
     const clearance=s.gear?CLEARANCE:1.22;
-    if(s.y<=height+clearance){
+    const rockHit=s.y-height<15&&typeof root.solarRockCollision==='function'&&root.solarRockCollision(s.body,s.x,s.y,s.z);
+    if(rockHit||s.y<=height+clearance){
       const vx=s.vx,vy=s.vy,vz=s.vz,side=Math.hypot(vx,vz);
       const dx=(terrain(s.body,s.x+2,s.z)-terrain(s.body,s.x-2,s.z))/4;
       const dz=(terrain(s.body,s.x,s.z+2)-terrain(s.body,s.x,s.z-2))/4;
       const slope=Math.atan(Math.hypot(dx,dz));
-      const soft=s.gear&&vy>=-6.15&&side<=8.0&&Math.abs(s.pitch)<.28&&Math.abs(s.roll)<.30&&slope<.26;
-      s.y=height+clearance;s.impactSpeed=Math.hypot(vx,vy,vz);
+      const soft=!rockHit&&s.gear&&vy>=-6.15&&side<=8.0&&Math.abs(s.pitch)<.28&&Math.abs(s.roll)<.30&&slope<.26;
+      s.y=rockHit?Math.max(s.y,height+clearance):height+clearance;s.impactSpeed=Math.hypot(vx,vy,vz);
       s.vx=s.vy=s.vz=0;s.throttle=0;s.effectiveThrottle=0;s.powered=false;s.braking=false;
       s.touchdown={vx,vy,vz,slope,body:s.body,x:s.x,z:s.z};
       if(soft){
@@ -841,7 +851,7 @@ globalThis.makeLandingZone=makeLandingZone;
         emit(s,"touchdown");checkpoint(s);
       }else{
         s.phase="crash";
-        s.crashReason=!s.gear?"Опоры не выпущены":slope>=.26?"Слишком крутой склон":vy< -6.15?"Слишком высокая вертикальная скорость":side>8?"Слишком сильный боковой снос":"Корабль не выровнен";
+        s.crashReason=rockHit?"Крупный камень на траектории":!s.gear?"Опоры не выпущены":slope>=.26?"Слишком крутой склон":vy< -6.15?"Слишком высокая вертикальная скорость":side>8?"Слишком сильный боковой снос":"Корабль не выровнен";
         emit(s,"crash");
       }
     }
@@ -1918,6 +1928,7 @@ g.updateSolarBody=updateSolarBody;
 ;
 /* SELENE X-07 — original exploration spacecraft. Concept and geometry by the spacecraft worker; integrated procedural edition. */
 (function(R){'use strict';
+const clampLocal=(v,a,b)=>Math.max(a,Math.min(b,v));
 const P=Math.PI, TAU=2*P, cache=new WeakMap();
 const noise=n=>{const x=Math.sin(n*127.1+43.39)*43758.5453;return x-Math.floor(x)};
 function art(T,w,h,draw){if(!globalThis.document)return null;const c=document.createElement('canvas');c.width=w;c.height=h;draw(c.getContext('2d'),w,h);const t=new T.CanvasTexture(c);t.colorSpace=T.SRGBColorSpace;t.anisotropy=4;return t}
@@ -1993,7 +2004,13 @@ function makeSpacecraft(T){
  merge(T,g);s.userData.sol={T,legs,jets,ext:1};updateSpacecraft(s,{gear:true,throttle:0},0,1);return s
 }
 function updateSpacecraft(s,st={},t=0,dt=1/60){const d=s?.userData?.sol;if(!d)return;const T=d.T,target=typeof st.gear==='number'?Math.max(0,Math.min(1,st.gear)):st.gear===false?0:1;d.ext+=(target-d.ext)*(1-Math.exp(-dt*7));const e=d.ext;
- for(const l of d.legs){const p=l.ret.clone().lerp(l.ext,e),h=l.anchor.clone().lerp(p,.59);l.foot.position.copy(p);l.foot.visible=e>.11;l.foot.scale.setScalar(Math.max(.35,e));l.door.rotation.z=l.k*(-.12+.71*e);l.door.position.x=l.anchor.x+l.k*.1*e;rod(T,l.main,l.anchor,h);rod(T,l.tel,h,p.clone().add(new T.Vector3(0,.084,0)));rod(T,l.brace,l.anchor.clone().add(new T.Vector3(-.29*l.k,.04,.24)),p.clone().lerp(l.anchor,.22));l.main.visible=l.tel.visible=l.brace.visible=e>.06}
+ for(const l of d.legs){const p=l.ret.clone().lerp(l.ext,e);
+   if(st.contact&&e>.7&&typeof st.groundAt==='function'){
+    const a=p.clone();a.y-=.07*e;const q=s.localToWorld(a);
+    const delta=clampLocal(st.groundAt(q.x,q.z)-q.y,-.55,.55);
+    if(Number.isFinite(delta))p.y+=delta*e;
+   }
+   const h=l.anchor.clone().lerp(p,.59);l.foot.position.copy(p);l.foot.visible=e>.11;l.foot.scale.setScalar(Math.max(.35,e));l.door.rotation.z=l.k*(-.12+.71*e);l.door.position.x=l.anchor.x+l.k*.1*e;rod(T,l.main,l.anchor,h);rod(T,l.tel,h,p.clone().add(new T.Vector3(0,.084,0)));rod(T,l.brace,l.anchor.clone().add(new T.Vector3(-.29*l.k,.04,.24)),p.clone().lerp(l.anchor,.22));l.main.visible=l.tel.visible=l.brace.visible=e>.06}
  const u=Math.max(0,Math.min(1,+st.throttle||0)),lift=!(st.phase==='orbit'||st.phase==='transfer');
  for(let i=0;i<d.jets.length;i++){const j=d.jets[i],a=u*(j.lift?(lift?.86:.03):(lift?.25:1));j.p.visible=a>.035;j.p.scale.set(j.base*(.68+.3*a),j.base*(.19+1.45*a)*(1+.107*Math.sin(t*39+i*2.9)),j.base*(.68+.3*a));j.core.material.opacity=.61*a;j.soft.material.opacity=.25*a}
 }
@@ -2070,7 +2087,7 @@ const LS='solar-expedition-1217-';function load(k,f){try{return JSON.parse(local
 let state=null, mode='menu', modal=null, modalBack=null, choice='mars', view=0, eva=null, selectedTarget='mars', gear=true, warp=1, wheelAngle=.55, camTilt=.095, lookX=0, lookY=0, followInit=false, frame=0, fps=0, smoothFPS=58, lastHud=0, lastSave=0, lastPhase='', bannerTimer, lastBody=null, theme='earth', mapOpen=false;
 const keys=new Set(), activeTouch=new Set();
 const opts=Object.assign({quality:'auto',assist:true,audio:false,showfps:false,sensitivity:100},load('settings',{}));
-let renderer, surfaceScene, spaceScene, locationScene, cabinScene, surfaceCam, spaceCam, atlasCam, pov, zone, ship, cockpit, light, skyGround, skySpace, landingFX, heroWorld, heroSun, atlasWorld, atlasId, nearWorld, farWorld, prevSpaceKey, finalSpaceKey, spaceBlend=0, loop=0, acc=0, elapsed=0, lastFrame=performance.now(), initialDt=.016, progression=0, audio, motor, osc, audioGain, audioFilter, audioNoiseBuf, shadowReceiver, sunDir, previewMode;
+let renderer, surfaceScene, spaceScene, locationScene, cabinScene, surfaceCam, spaceCam, atlasCam, pov, zone, ship, cockpit, light, skyGround, skySpace, landingFX, heroWorld, heroSun, atlasWorld, atlasId, nearWorld, farWorld, prevSpaceKey, finalSpaceKey, spaceBlend=0, loop=0, acc=0, elapsed=0, lastFrame=performance.now(), initialDt=.016, progression=0, audio, motor, osc, audioGain, audioFilter, audioNoiseBuf, shadowReceiver, contactShadow, sunDir, previewMode;
 let photoPending=false; const generated=new Map();
 const ang=(a,b,f)=>a+Math.atan2(Math.sin(b-a),Math.cos(b-a))*f;
 const H=(body,x,z)=>typeof groundHeight==='function'?groundHeight(body,x,z):0;
@@ -2106,6 +2123,12 @@ function init(){
  if(typeof makeCockpit==='function'){cockpit=makeCockpit(T);cabinScene.add(cockpit)}
  if(typeof makeLandingFX==='function'){landingFX=makeLandingFX(T);surfaceScene.add(landingFX)}
  const padshadow=new T.Mesh(new T.PlaneGeometry(68,68),new T.ShadowMaterial({opacity:.33,depthWrite:false}));padshadow.rotation.x=-Math.PI/2; surfaceScene.add(padshadow);shadowReceiver=padshadow;padshadow.receiveShadow=true;
+ const stamp=new T.PlaneGeometry(7.5,13,10,18);stamp.rotateX(-Math.PI/2);
+ const coords=stamp.attributes.position.array.slice();
+ const shadowMaterial=new T.ShaderMaterial({transparent:true,depthWrite:false,uniforms:{strength:{value:.45}},
+  vertexShader:'varying vec2 v;void main(){v=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+  fragmentShader:'uniform float strength;varying vec2 v;void main(){vec2 p=(v-.5)*2.;float b=exp(-4.4*(p.x*p.x*2.+p.y*p.y))+.30*exp(-11.*(p.x*p.x+(p.y+.13)*(p.y+.13)*4.));float a=b*strength*(1.-smoothstep(.65,1.,max(abs(p.x),abs(p.y))));gl_FragColor=vec4(.005,.007,.009,a);}'});
+ contactShadow=new T.Mesh(stamp,shadowMaterial);contactShadow.renderOrder=3;contactShadow.frustumCulled=false;contactShadow.userData.coords=coords;surfaceScene.add(contactShadow);
  heroWorld=planet('earth',21);heroWorld.position.set(13.8,-4.6,-44);heroWorld.rotation.y=-.75;spaceScene.add(heroWorld);
  heroSun=planet('sun',2.2);heroSun.position.set(-29,13,-60);spaceScene.add(heroSun);
  updateOpts();resize();
@@ -2238,7 +2261,7 @@ function nextPhase(){
  let old=lastPhase;lastPhase=state.phase;lastBody=state.body;
  if(old&&state.phase==='descent'){gear=!!state.gear;notify('Подход к '+(pretty[state.body]?.[0]||'цели')+'. Контрольная точка сохранена.') }
  else if(old&&state.phase==='landed')notify('Посадка подтверждена. Нажми V для выхода.',4500);
- else if(state.phase==='crash')notify('Жёсткое касание. Нажми R для повтора.',5000);
+ else if(state.phase==='crash')notify((state.crashReason||'Жёсткое касание')+'. Нажми R для повтора.',5000);
  followInit=false;saveFlight();
 }
 function updateHUD(){
@@ -2250,6 +2273,7 @@ function updateHUD(){
  const simHint=Flight.hint?.(state);
  $('hint').textContent=eva?'Удерживай ЛКМ для обзора. V рядом с кораблём — вернуться.':(phase==='orbit'?(state.target===state.body?'Enter — начать снижение.':'Enter — начать перелёт · '+dest+'.'):phase==='landed'?phaseHint.landed:phase==='descent'?phaseHint.descent:(typeof simHint==='string'?simHint:phaseHint[phase]||''));
  let step=['surface','ascent','orbit','transfer','descent','landed'].indexOf(phase);
+ if(phase==='descent'&&['mercury','venus'].includes(body)&&typeof simHint==='string'&&state.alt>780)$('hint').textContent=simHint;
  if(phase==='descent'&&state.brakeAltitude&&state.vy< -8&&state.alt<=state.brakeAltitude*1.6)$('hint').textContent='Удерживай пробел сейчас: высокая скорость снижения. '+(state.gear?'Опоры выпущены.':'G — выпустить опоры.');
  if(phase==='transfer')$('hint').textContent+='  '+Math.round(clamp(state.progress||0)*100)+'% · ×'+(state.warp||warp).toFixed(0);
  $('milestones').innerHTML=['Старт','Подъём','Орбита','Перелёт','Подход','Посадка'].map((x,i)=>'<span class="'+(i===step?'here':i<step?'done':'')+'">'+x+'</span>').join('');
@@ -2299,10 +2323,60 @@ function updateAudio(){
  audioFilter.frequency.setTargetAtTime(160+p*280,audio.currentTime,.2);
 }
 let blendA,blendB,blendScene,blendCam,blendMat,heroShip,orbitShip,atlasGroup;
+function scanRocks(scene){
+ const grid=new Map(), cell=32, m=new T.Matrix4();
+ scene.traverse(o=>{
+  if(!o.isInstancedMesh||!o.name.includes('native boulders'))return;
+  for(let j=0;j<o.count;j++){
+   o.getMatrixAt(j,m);const e=m.elements;
+   const r=Math.max(Math.hypot(e[0],e[1],e[2]),Math.hypot(e[4],e[5],e[6]),Math.hypot(e[8],e[9],e[10]))*1.05+.22;
+   if(r<1.)continue;
+   const x=e[12],y=e[13],z=e[14],b={x,y,z,r};
+   for(let gx=Math.floor((x-r)/cell);gx<=Math.floor((x+r)/cell);gx++)for(let gz=Math.floor((z-r)/cell);gz<=Math.floor((z+r)/cell);gz++){
+    const key=gx+','+gz;if(!grid.has(key))grid.set(key,[]);grid.get(key).push(b);
+   }
+  }
+ });
+ return grid;
+}
+globalThis.solarRockCollision=(body,x,y,z)=>{
+ const grid=generated.get(body)?.userData.rockGrid;
+ if(!grid)return false;
+ const keys=new Set();
+ for(let a=Math.floor((x-3)/32);a<=Math.floor((x+3)/32);a++)for(let b=Math.floor((z-3)/32);b<=Math.floor((z+3)/32);b++)keys.add(a+','+b);
+ for(const k of keys)for(const o of grid.get(k)||[]){
+   if(o.r<1.30||y-2.1>o.y+o.r*.63)continue;
+   if((x-o.x)**2+(z-o.z)**2<(o.r*.63+1.55)**2)return true;
+ }
+ return false;
+};
+function chooseCamera(body,scene,to,px,py,pz,alt){
+ if(alt>21)return to;
+ const ox=px,oy=py+1.15,oz=pz,g=scene.userData.rockGrid||new Map(), cell=32;
+ const gx0=Math.floor(Math.min(ox,to.x)/cell),gx1=Math.floor(Math.max(ox,to.x)/cell),gz0=Math.floor(Math.min(oz,to.z)/cell),gz1=Math.floor(Math.max(oz,to.z)/cell), obstacles=[];
+ for(let gx=gx0;gx<=gx1;gx++)for(let gz=gz0;gz<=gz1;gz++)obstacles.push(...(g.get(gx+','+gz)||[]));
+ const vx=to.x-ox,vz=to.z-oz;
+ let top=0,best=-1;
+ for(const lift of [0,1.35,2.7,4.5,7,10]){
+  const vy=to.y+lift-oy,n=vx*vx+vy*vy+vz*vz,len=Math.sqrt(n);let safe=1;
+  for(const o of obstacles){
+   if((o.x-ox)**2+(o.y-oy)**2+(o.z-oz)**2<o.r**2)continue;
+   const t=clamp(((o.x-ox)*vx+(o.y-oy)*vy+(o.z-oz)*vz)/n);
+   const inside=o.r*o.r-((ox+vx*t-o.x)**2+(oy+vy*t-o.y)**2+(oz+vz*t-o.z)**2);
+   if(inside>0)safe=Math.min(safe,t-Math.sqrt(inside)/len-.05);
+  }
+  // A convex foreground ridge can block the view even if the camera is above it.
+  for(let i=2;i<=8;i++){const t=i/8;if(oy+vy*t<H(body,ox+vx*t,oz+vz*t)+.32){safe=Math.min(safe,t-.12);break}}
+  if(safe>.985){top=lift;best=1;break}
+  if(safe>best){top=lift;best=safe}
+ }
+ const f=clamp(best,.38,1);
+ return to.set(ox+vx*f,oy+(to.y+top-oy)*f,oz+vz*f);
+}
 function worlds(body){
  if(theme!==body||!zone){
    if(zone)surfaceScene.remove(zone);
-   if(!generated.has(body))generated.set(body,makeLandingZone(T,body));
+   if(!generated.has(body)){const built=makeLandingZone(T,body);built.userData.rockGrid=scanRocks(built);generated.set(body,built);}
    zone=generated.get(body);surfaceScene.add(zone);theme=body;
    light.color.setHex(body==='venus'?0xffc077:body==='mars'?0xffd7aa:body==='mercury'?0xfff0da:0xffe0bf);
  }
@@ -2316,8 +2390,18 @@ function renderSurface(dt,target){
  const px=state.x||0,py=state.y||2,pz=state.z||0;
  const yaw=state.heading||0, pitch=state.pitch||0, roll=state.roll||0;
  ship.position.set(px,py,pz);ship.rotation.set(-pitch,-yaw,-roll,'YXZ');
- updateSpacecraft?.(ship,{...state,throttle:state.effectiveThrottle??state.throttle},elapsed);
+ updateSpacecraft?.(ship,{...state,throttle:state.effectiveThrottle??state.throttle,contact:['surface','landed'].includes(state.phase),groundAt:(x,z)=>H(state.body,x,z)},elapsed,dt);
  const height=H(state.body,px,pz);
+ const alt=Math.max(0,state.alt||0), isPad=opts.quality==='high'&&Math.hypot(px,pz)<24;
+ contactShadow.visible=alt<19&&!isPad;
+ if(contactShadow.visible){
+  const co=contactShadow.userData.coords,att=contactShadow.geometry.attributes.position,shadowX=px-sunDir.x*(alt+.7)/sunDir.y,shadowZ=pz-sunDir.z*(alt+.7)/sunDir.y;
+  const cos=Math.cos(yaw),sin=Math.sin(yaw),spread=1+alt*.04;
+  contactShadow.material.uniforms.strength.value=.56*(1-clamp(alt/19));
+  const key=[state.body,Math.round(shadowX*4),Math.round(shadowZ*4),Math.round(yaw*45),Math.round(alt*2)].join('/');
+  if(key!==contactShadow.userData.key){contactShadow.userData.key=key;for(let i=0;i<att.count;i++){const x0=co[i*3]*spread,z0=co[i*3+2]*spread, x=shadowX+x0*cos-z0*sin,z=shadowZ+x0*sin+z0*cos;att.setXYZ(i,x,H(state.body,x,z)+.022,z)}
+  att.needsUpdate=true;}
+ }
  shadowReceiver.visible=opts.quality==='high'&&Math.hypot(px,pz)<24;shadowReceiver.position.set(clamp(px,-10,10),height+.085,clamp(pz,-10,10));
  if(landingFX)updateLandingFX(landingFX,{body:state.body,position:ship.position,altitude:state.alt,ground:height,throttle:state.effectiveThrottle,heat:state.heat,dt,time:elapsed,velocity:{x:state.vx,y:state.vy,z:state.vz},pixelHeight:renderer.domElement.height});
  if(renderer.shadowMap.enabled&&shadowReceiver.visible){light.position.copy(ship.position).addScaledVector(sunDir,200);light.target.position.copy(ship.position)}
@@ -2335,7 +2419,8 @@ function renderSurface(dt,target){
    const distance=view===2?10.4:mix(16.5,38,clamp((state.alt||0)/5500)); 
    const v=new T.Vector3(px+Math.sin(angle)*distance,py+(view===2?1.1:1.8)+Math.sin(camTilt)*distance,pz+Math.cos(angle)*distance);
    v.y=Math.max(v.y,H(state.body,v.x,v.z)+1.3);
-   if(!followInit)camera.position.copy(v);else camera.position.lerp(v,1-Math.exp(-dt*7));
+   chooseCamera(state.body,zone,v,px,py,pz,state.alt||0);
+   if(!followInit||camera.position.distanceToSquared(v)>65)camera.position.copy(v);else camera.position.lerp(v,1-Math.exp(-dt*7));
    camera.lookAt(px+Math.sin(yaw)*(view===2?0:3.6),py+(view===2?.65:1.55),pz-Math.cos(yaw)*(view===2?0:3.6));
  }
  followInit=true;
@@ -2427,7 +2512,7 @@ function render(dt){
  if(['orbit','transfer'].includes(state.phase))p=1;
  else{
    const orb=Flight.PROFILE?.[state.body]?.orbit||36000;
-   const r=clamp(((state.y||0)-orb*.53)/(orb*.42));p=r*r*(3-2*r);
+   const low=opts.quality==='low';const r=clamp(((state.y||0)-orb*(low?.71:.54))/(orb*(low?.15:.36)));p=r*r*(3-2*r);
  }
  if(p<.001)renderSurface(dt); else if(p>.999)orbitRender(dt);else blendRender(p,dt);
  cabRender();
@@ -2440,12 +2525,12 @@ function render(dt){
  },'image/png');}
 }
 function tick(now){
- const dt=clamp((now-lastFrame)*.001,.001,.09);lastFrame=now;elapsed+=dt;frame++;
+ const dt=clamp((now-lastFrame)*.001,.001,.20);lastFrame=now;elapsed+=dt;frame++;
  smoothFPS=mix(smoothFPS,1/dt,.035);
  try{
   if(mode==='flight'&&!modal&&state){
    acc+=dt;let n=0;
-   while(acc>=1/60&&n++<7){
+   while(acc>=1/60&&n++<13){
      if(eva)freeWalk(1/60);else{Flight.step(state,control(),1/60);pendingAction=false;nextPhase()}
      acc-=1/60;
    }
